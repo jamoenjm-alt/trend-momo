@@ -223,6 +223,13 @@ Baked `data/prices.json` is the primary path; live APIs are best-effort fallback
   official 6). alternative.me allows direct browser requests — fetch direct first, proxy second; a failed live fetch
   keeps the daily snapshot `d["fg"]` that update-prices.py now bakes (crypto + CNN equity). The per-asset F&G column is
   a deliberate blend (55% own trend + 45% index) and will never equal the website number — say so in the UI.
+- **Stale crypto prices (fixed 2026-12-04).** The CoinGecko free tier forced alts onto an every-other-day refresh
+  (plus 429 failures that silently kept old data), so up to half the crypto board was 1-2 days stale — the new price
+  cross-check caught TON +19%, ASTER +22%, ALGO −18% vs live. Crypto now bakes from Kraken daily candles for every
+  listed coin every run (each series sanity-checked vs one CoinGecko spot call; >5% mismatch → CoinGecko), CoinGecko
+  only for the rest. prices.json now carries `asof` (ticker → last successful refresh) and `src`; the board shows ⏱ on
+  any row older than 2 days (crypto) / 5 days (stocks). `load_data` now keeps every block (it used to drop fg/bake).
+  The cross-check always compares against the source the ticker was NOT baked from.
 - **Loading hang (fixed 2026-09-20).** Root cause: the boot `fetch('data/prices.json')` had
   no timeout and the render was gated on it, so a stalled connection (or a hung esm.sh import)
   left an infinite “Loading…” spinner. Both boards now: (a) time out the boot fetch with an

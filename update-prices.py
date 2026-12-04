@@ -455,6 +455,46 @@ def fetch_coingecko(cg_id, days=365, retries=3):
                 print(f"ERROR: {e}")
     return []
 
+def fetch_kraken_daily(ticker, retries=2):
+    """Daily closes (oldest first, up to 720) from Kraken, a regulated exchange, or [] if not listed.
+    Added 2026-12-04: the CoinGecko free tier forced alts onto an every-other-day refresh, so in a fast
+    market up to half the crypto board was 1-2 days stale (the price cross-check caught TON +19%, ASTER +22%).
+    Kraken has no such throttle, so every listed coin now refreshes every run."""
+    pair = ("XBT" if ticker == "BTC" else ticker) + "USD"
+    url = f"https://api.kraken.com/0/public/OHLC?pair={pair}&interval=1440"
+    for attempt in range(retries):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                j = json.loads(resp.read().decode("utf-8"))
+            if j.get("error"):
+                return []
+            rows = next(v for k, v in j["result"].items() if k != "last")
+            return [round(float(r[4]), 6) for r in rows if r and r[4] is not None]
+        except Exception:
+            time.sleep(2)
+    return []
+
+
+def fetch_coingecko_spot(cg_ids):
+    """Current USD price for many coins in ONE request (used to sanity-check Kraken's pair mapping)."""
+    out = {}
+    ids = list(cg_ids)
+    for i in range(0, len(ids), 100):
+        url = "https://api.coingecko.com/api/v3/simple/price?vs_currencies=usd&ids=" + ",".join(ids[i:i + 100])
+        if CG_KEY:
+            url += f"&x_cg_demo_api_key={CG_KEY}"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                j = json.loads(resp.read().decode("utf-8"))
+            out.update({k: v.get("usd") for k, v in j.items() if isinstance(v, dict)})
+        except Exception as e:
+            print(f"  CoinGecko spot check failed: {e}")
+        time.sleep(2)
+    return out
+
+
 # US stocks whose trailing P/E we auto-refresh from stockanalysis (overrides the
 # curated PE_RATIOS in the HTML; falls back to the curated value if a fetch fails).
 PE_STOCKS = ["NVDA", "AAPL", "GOOGL", "MSFT", "AMZN", "AVGO", "TSM", "TSLA", "META", "MU", "BRK.B", "LLY", "WMT", "AMD", "JPM", "ASML", "ORCL", "XOM", "V", "INTC", "JNJ", "CSCO", "ARM", "LRCX", "CAT", "COST", "MA", "AMAT", "ABBV", "CVX", "BAC", "NFLX", "UNH", "PLTR", "KO", "MS", "GE", "PG", "HSBC", "GS", "HD", "BABA", "IBM", "MRK", "TXN", "KLAC", "AZN", "PM", "DELL", "SNDK", "RY", "MRVL", "QCOM", "NVS", "GEV", "SHEL", "WFC", "TM", "LIN", "RTX", "PANW", "C", "MUFG", "ANET", "ADI", "STX", "SAP", "AXP", "WDC", "TTE", "TMUS", "PEP", "VZ", "MCD", "APP", "NVO", "CRWD", "TD", "AMGN", "APH", "SAN", "NEE", "TMO", "TJX", "GLW", "DIS", "BA", "SCCO", "T", "ETN", "BLK", "GILD", "DE", "CRM", "UNP", "BUD", "ABT", "SCHW", "SHOP", "UBER"]
@@ -484,13 +524,11 @@ def load_data(path: str) -> dict:
     try:
         with open(path, encoding="utf-8") as f:
             d = json.load(f)
-        return {
-            "updated": d.get("updated"),
-            "prices":  d.get("prices") or {},
-            "pe":      d.get("pe")     or {},
-            "ohlc":    d.get("ohlc")   or {},
-            "weekly":  d.get("weekly") or {},
-        }
+        # keep every other block (fg, bake, asof, src …) so merges with the previous bake work
+        for k in ("prices", "pe", "ohlc", "weekly"):
+            d[k] = d.get(k) or {}
+        d.setdefault("updated", None)
+        return d
     except Exception:
         return {"updated": None, "prices": {}, "pe": {}, "ohlc": {}, "weekly": {}}
 
@@ -613,6 +651,9 @@ def main():
     prices = d["prices"]
     ohlc   = d["ohlc"]     # merge: tickers that fail today keep yesterday's bars
     weekly = d["weekly"]
+    asof   = d.setdefault("asof", {})   # ticker -> date of its last SUCCESSFUL refresh (board flags stale rows)
+    src    = d.setdefault("src", {})    # ticker -> which source the stored series came from
+    today_s = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
     ok_count  = 0
     err_count = 0
@@ -628,6 +669,7 @@ def main():
         if closes:
             prices[board_ticker] = closes
             ohlc[board_ticker] = {"h": highs[-200:], "l": lows[-200:], "v": vols[-200:]}
+            asof[board_ticker] = today_s; src[board_ticker] = "Yahoo"
             ok_count += 1
             print(f"✓  {len(closes)} closes   last={closes[-1]:,.3f}")
         else:
@@ -647,20 +689,31 @@ def main():
         if (ok_count + err_count) % CHECKPOINT_EVERY == 0:
             save_data(dp, d)   # atomic checkpoint — a killed run still leaves fresh data
 
-    # ── Crypto via CoinGecko (staggered to respect free-tier rate limits) ──────
-    # Major coins refresh EVERY run; the long-tail alts are split across two days
-    # (each alt ~every 2nd day). Coins skipped today keep their previous data, so
-    # nothing goes blank — we just maximise how much stays freshly updated.
-    cg_items = list(CRYPTO_CG.items())
-    CRYPTO_DAILY = 12                                   # first N (majors) every day
-    core = cg_items[:CRYPTO_DAILY]
-    alts = cg_items[CRYPTO_DAILY:]
-    todays_alts = alts[datetime.now().toordinal() % 2 :: 2]   # alternating half
-    todays_crypto = core + todays_alts
+    # ── Crypto: Kraken first (every coin, every run), CoinGecko for coins Kraken doesn't list ──
+    # Each Kraken series is sanity-checked against CoinGecko's spot price (one request for all coins):
+    # if they differ by > 5% the Kraken pair is probably a different token, so CoinGecko is used instead.
     print()
-    print(f"  Fetching {len(todays_crypto)} of {len(CRYPTO_CG)} cryptos from CoinGecko")
-    print(f"  (majors daily + half the alts; the other half refreshes next run)")
-    for board_ticker, cg_id in todays_crypto:
+    print(f"  Crypto: {len(CRYPTO_CG)} coins — Kraken daily candles, CoinGecko fallback")
+    spot = fetch_coingecko_spot(CRYPTO_CG.values())
+    need_cg = []
+    for board_ticker, cg_id in CRYPTO_CG.items():
+        if over_budget():
+            print(f"\n  ⏱  time budget reached — remaining cryptos keep previous data")
+            break
+        kc = fetch_kraken_daily(board_ticker)
+        ref = spot.get(cg_id)
+        if kc and len(kc) >= 21 and (ref is None or abs(kc[-1] / ref - 1) <= 0.05):
+            prices[board_ticker] = kc[-365:]
+            asof[board_ticker] = today_s; src[board_ticker] = "Kraken"
+            ok_count += 1
+            print(f"  → {board_ticker:8s} Kraken ✓ {len(kc)} closes   last={kc[-1]:,.4f}")
+        else:
+            if kc and ref:
+                print(f"  → {board_ticker:8s} Kraken {kc[-1]:.6g} vs CoinGecko {ref:.6g} — mismatch, using CoinGecko")
+            need_cg.append((board_ticker, cg_id))
+        time.sleep(1.1)
+    print(f"  {len(need_cg)} coins from CoinGecko")
+    for board_ticker, cg_id in need_cg:
         if over_budget():
             print(f"\n  ⏱  time budget reached — remaining cryptos keep previous data")
             break
@@ -668,6 +721,7 @@ def main():
         closes = fetch_coingecko(cg_id)
         if closes and len(closes) >= 21:
             prices[board_ticker] = closes
+            asof[board_ticker] = today_s; src[board_ticker] = "CoinGecko"
             ok_count += 1
             print(f"✓  {len(closes)} closes   last={closes[-1]:,.4f}")
         else:

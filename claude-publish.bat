@@ -28,4 +28,7 @@ if errorlevel 1 (
   git push >> claude-publish-log.txt 2>&1
 )
 echo Publish finished: %DATE% %TIME% >> claude-publish-log.txt
+REM Show the outcome on screen (the steps above log silently)
+echo.
+findstr /C:"main -> main" claude-publish-log.txt >nul && (echo PUBLISHED OK - live in about 1 minute, then press Ctrl+Shift+R) || (findstr /C:"Everything up-to-date" claude-publish-log.txt >nul && (echo Nothing new to publish - the site already has these changes) || (echo NOT PUBLISHED - see the log below & type claude-publish-log.txt))
 exit

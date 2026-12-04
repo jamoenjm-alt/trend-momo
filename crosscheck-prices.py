@@ -17,7 +17,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 PRICES = os.path.join(ROOT, "data", "prices.json")
 OUT = os.path.join(ROOT, "data", "price-checks.json")
 ROTATE_N = 40
-TOL = {"Twelve Data": 1.5, "Kraken": 3.0}            # % tolerance (crypto moves between fetch times)
+TOL = {"Twelve Data": 1.5, "Kraken": 3.0, "CoinGecko": 3.0}   # % tolerance (crypto moves between fetch times)
 UA = "Mozilla/5.0 (TrendMomo price cross-check)"
 
 
@@ -79,8 +79,21 @@ def main():
                 print(f"  Twelve Data batch {batch}: {e}")
             if i + 8 < len(sample): time.sleep(62)          # free tier: 8 credits per minute
 
-    # ── Crypto via Kraken ──────────────────────────────────────────────────────
-    for t in crypto:
+    # ── Crypto: always compare against the source we did NOT bake from ────────────
+    # (since 2026-12-04 most coins are baked from Kraken, so those are checked against CoinGecko spot)
+    srcs = d.get("src", {})
+    cg_ids = getattr(up, "CRYPTO_CG", {})
+    via_cg = [t for t in crypto if srcs.get(t) == "Kraken"]
+    if via_cg:
+        try:
+            ids = ",".join(cg_ids[t] for t in via_cg)
+            j = get_json("https://api.coingecko.com/api/v3/simple/price?vs_currencies=usd&ids=" + ids)
+            for t in via_cg:
+                v = (j.get(cg_ids[t]) or {}).get("usd")
+                if v: record(t, prices[t][-1], float(v), "CoinGecko")
+        except Exception as e:
+            print(f"  CoinGecko spot: {e}")
+    for t in [t for t in crypto if srcs.get(t) != "Kraken"]:
         pair = ("XBT" if t == "BTC" else t) + "USD"
         try:
             j = get_json(f"https://api.kraken.com/0/public/OHLC?pair={pair}&interval=1440")

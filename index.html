@@ -3386,6 +3386,12 @@ function App() {
                     h('tr', { onClick: () => setExpandedKey(isOpen ? null : _key), title: 'Click for divergence detail' },
                     h('td', { className:'td-ticker' }, h('div', { className:'ticker-sym' }, asset.ticker, (function () {
                       const pc = window.PRICE_CHECKS && window.PRICE_CHECKS.items ? window.PRICE_CHECKS.items[asset.ticker] : null;
+                      // Stale-row guard (2026-12-04): a ticker whose refresh keeps failing silently keeps old prices.
+                      const ao = window.STATIC_ASOF ? window.STATIC_ASOF[asset.ticker] : null;
+                      const ageD = ao ? (Date.now() - new Date(ao + 'T00:00:00Z').getTime()) / 864e5 : null;
+                      const staleLimit = asset.cls === 'Crypto' ? 2 : 5;      // crypto trades daily; stocks skip weekends/holidays
+                      if (ageD != null && ageD > staleLimit) return h('span', { style: { color: '#b91c1c', marginLeft: 4, cursor: 'help' },
+                        title: 'Stale: this price was last refreshed ' + ao + ' (' + Math.floor(ageD) + ' days ago). Its source has been failing — signals for this row are out of date.' }, '⏱');
                       if (!pc || pc.ok) return null;
                       return h('span', { style: { color: '#b45309', marginLeft: 4, cursor: 'help' },
                         title: 'Price check failed ' + pc.checked + ': board ' + pc.ours + ' vs ' + pc.src + ' ' + pc.ref + ' (' + (pc.diff_pct > 0 ? '+' : '') + pc.diff_pct + '%). Treat this row\'s signals with caution until the sources agree.' }, '⚠');
@@ -3415,7 +3421,7 @@ function App() {
         h('br'),
         'Dots: dark green = Very Stable (30+ days) · light green = Stable (10–30 days) · yellow = Unstable (changed within 10 days) · red = Very Unstable (multiple flips in 30 days). Hover for detail.',
         h('br'),
-        'Data: prices baked daily from Yahoo Finance (stocks, ETFs, forex) and CoinGecko (crypto), cross-checked against Twelve Data and Kraken (⚠ next to a ticker = the sources disagree). ',
+        'Data: prices baked daily from Yahoo Finance (stocks, ETFs, forex) and Kraken (crypto; CoinGecko for coins Kraken doesn’t list), cross-checked against an independent second source — Twelve Data for stocks, CoinGecko/Kraken for crypto (⚠ = sources disagree, ⏱ = stale price). ',
         'P/E and balance-sheet quality: SEC EDGAR filings where available; otherwise scraped (stockanalysis.com) or a hand-written estimate marked “est.”. ',
         'Fear & Greed: alternative.me (crypto) and CNN (stocks). News: Finnhub, with Alpha Vantage/Yahoo fallbacks — headline keyword scoring, low reliability.',
       )),
@@ -3447,6 +3453,8 @@ async function loadStaticData() {
     if (d.weekly && Object.keys(d.weekly).length) window.STATIC_WEEKLY = d.weekly;
     window.STATIC_UPDATED = d.updated || null;
     if (d.fg) window.STATIC_FG = d.fg;
+    if (d.asof) window.STATIC_ASOF = d.asof;  // per-ticker date of last successful refresh
+    if (d.src) window.STATIC_SRC = d.src;     // per-ticker price source
     await side;     // daily snapshot of the official F&G indices (update-prices.py)
   } catch (e) {
     console.warn('data/prices.json unavailable (' + e.message + ') — live API fallbacks only. If you opened the file directly from disk, run serve.bat instead.');
