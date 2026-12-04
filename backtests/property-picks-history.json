@@ -1,48 +1,7 @@
 {
- "generated": "2026-11-16T10:54:21Z",
+ "generated": "2026-12-01T11:11:39Z",
  "years": 3,
  "months": [
-  {
-   "asof": "2023-11-30",
-   "eligible": 480,
-   "median_buy_score": 0.471,
-   "buy": {
-    "code": "SUC",
-    "name": "Success",
-    "state": "WA",
-    "score": 0.858,
-    "yield": 5.65,
-    "yield_pctile": 99.9,
-    "vacancy": 0.36,
-    "rent_12m": 16.0,
-    "listings_12m": -21.7,
-    "listings": 1197,
-    "fwd_6m": 17.497845690774703,
-    "fwd_12m": 30.64771452498565,
-    "fwd_24m": 43.08184987975747
-   },
-   "sell": {
-    "code": "SDB",
-    "name": "Sandy Bay",
-    "state": "TAS",
-    "score": 0.867,
-    "yield": 2.8,
-    "yield_pctile": 5.7,
-    "vacancy": 3.27,
-    "rent_12m": -11.4,
-    "listings_12m": 27.2,
-    "listings": 117,
-    "fwd_6m": 0.4727313507617792,
-    "fwd_12m": -10.078031874772764,
-    "fwd_24m": 1.2484376441391998
-   },
-   "bench_6m": 4.688924186070675,
-   "universe_median_6m": 4.408615024411011,
-   "bench_12m": 7.118042809074687,
-   "universe_median_12m": 7.299293651477301,
-   "bench_24m": 17.293032467637115,
-   "universe_median_24m": 20.50982019448164
-  },
   {
    "asof": "2023-12-31",
    "eligible": 455,
@@ -456,7 +415,7 @@
   {
    "asof": "2024-10-31",
    "eligible": 487,
-   "median_buy_score": 0.427,
+   "median_buy_score": 0.428,
    "buy": {
     "code": "ESP",
     "name": "Esperance",
@@ -1071,7 +1030,7 @@
   {
    "asof": "2026-01-31",
    "eligible": 406,
-   "median_buy_score": 0.415,
+   "median_buy_score": 0.417,
    "buy": {
     "code": "SCB",
     "name": "Scarborough",
@@ -1112,7 +1071,7 @@
   {
    "asof": "2026-02-28",
    "eligible": 432,
-   "median_buy_score": 0.396,
+   "median_buy_score": 0.398,
    "buy": {
     "code": "SCB",
     "name": "Scarborough",
@@ -1467,6 +1426,47 @@
     "rent_12m": -3.5,
     "listings_12m": 28.4,
     "listings": 380,
+    "fwd_6m": null,
+    "fwd_12m": null,
+    "fwd_24m": null
+   },
+   "bench_6m": null,
+   "universe_median_6m": null,
+   "bench_12m": null,
+   "universe_median_12m": null,
+   "bench_24m": null,
+   "universe_median_24m": null
+  },
+  {
+   "asof": "2026-11-30",
+   "eligible": 512,
+   "median_buy_score": 0.435,
+   "buy": {
+    "code": "ALY",
+    "name": "Albany",
+    "state": "WA",
+    "score": 0.782,
+    "yield": 4.8,
+    "yield_pctile": 97.1,
+    "vacancy": 0.57,
+    "rent_12m": 19.4,
+    "listings_12m": 27.9,
+    "listings": 408,
+    "fwd_6m": null,
+    "fwd_12m": null,
+    "fwd_24m": null
+   },
+   "sell": {
+    "code": "DIG",
+    "name": "Diggers Rest",
+    "state": "VIC",
+    "score": 0.873,
+    "yield": 3.94,
+    "yield_pctile": 22.1,
+    "vacancy": 3.21,
+    "rent_12m": -5.7,
+    "listings_12m": 158.3,
+    "listings": 390,
     "fwd_6m": null,
     "fwd_12m": null,
     "fwd_24m": null
