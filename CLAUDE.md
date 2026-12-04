@@ -179,6 +179,14 @@ Stability = Overall regime sampled at −0/−10/−20/−30d.
 | CoinGecko | optional `CG_KEY` in update-prices.py | throttled without key | crypto bake |
 | Yahoo Finance | none | unofficial | main bake source (equities/forex) |
 | stockanalysis.com | none | unofficial | trailing P/E bake (US 100) |
+| SEC EDGAR (data.sec.gov) | `SEC_UA` repo secret ("Name email") | 10 req/s | **official** EPS/balance sheet → data/fundamentals.json (`update-fundamentals.py`, Mondays) |
+| Twelve Data / Kraken | TD_KEY (public) / none | 8/min / 1/s | independent price cross-check → data/price-checks.json (`crosscheck-prices.py`) |
+| alternative.me / CNN | none | — | official Fear & Greed indices (baked daily into prices.json `fg`) |
+
+**Source ranking (2026-12-04, owner asked for trusted sources):** P/E and balance-sheet quality come from SEC filings
+first (`peInfo` / `qualityInfo`), then scraped stockanalysis P/E, then the hand-written `PE_RATIOS` / `BALANCE_SHEET`
+estimates — which are AI-written, NOT from filings, and must always render with an "est." tag and a warning tooltip.
+Banks/insurers (SIC 6000-6799) and IFRS/foreign filers stay on estimates. Never present an estimate as sourced.
 
 Baked `data/prices.json` is the primary path; live APIs are best-effort fallbacks only.
 
@@ -210,6 +218,11 @@ Baked `data/prices.json` is the primary path; live APIs are best-effort fallback
   validation window ~200 days before the last price (forward returns needed) and used that last window month for the
   "current placement" too, so the board always showed a stale-placement warning blaming the history file. Placement
   is now scored on the latest data (`score_asof_fast(regs, last_px, ...)`); the validation window is unchanged.
+- **Crypto F&G didn't match alternative.me (fixed 2026-12-04).** `loadFG` fetched the index only through public CORS
+  proxies; when they failed the Crypto dial silently fell back to the board's own trend average (showed 13 vs the
+  official 6). alternative.me allows direct browser requests — fetch direct first, proxy second; a failed live fetch
+  keeps the daily snapshot `d["fg"]` that update-prices.py now bakes (crypto + CNN equity). The per-asset F&G column is
+  a deliberate blend (55% own trend + 45% index) and will never equal the website number — say so in the UI.
 - **Loading hang (fixed 2026-09-20).** Root cause: the boot `fetch('data/prices.json')` had
   no timeout and the render was gated on it, so a stalled connection (or a hung esm.sh import)
   left an infinite “Loading…” spinner. Both boards now: (a) time out the boot fetch with an

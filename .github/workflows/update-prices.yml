@@ -14,6 +14,7 @@ jobs:
     timeout-minutes: 200
     env:
       CG_KEY: ${{ secrets.CG_KEY }}   # optional FREE CoinGecko Demo key (repo Settings -> Secrets)
+      SEC_UA: ${{ secrets.SEC_UA }}   # "Your Name your@email" — SEC asks every client to identify itself
       BAKE_BUDGET_MIN: "150"
 
     steps:
@@ -28,6 +29,23 @@ jobs:
       - name: Fetch prices and bake into data/prices.json
         run: python update-prices.py
 
+      # Independent second-source check of the baked closes (Twelve Data for US stocks, Kraken for crypto).
+      # Never fatal; writes data/price-checks.json, which puts a ⚠ on any ticker whose sources disagree.
+      - name: Cross-check prices against a second source
+        if: always()
+        run: python crosscheck-prices.py || true
+
+      # P/E and balance-sheet quality from SEC EDGAR filings. Filings change quarterly, so weekly (Mondays UTC),
+      # on manual runs, or whenever the file is missing.
+      - name: Fundamentals from SEC filings
+        if: always()
+        run: |
+          if [ "$(date -u +%u)" = "1" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ ! -f data/fundamentals.json ]; then
+            python update-fundamentals.py || true
+          else
+            echo "not Monday — fundamentals unchanged"
+          fi
+
       # Runs EVEN IF the bake step failed or timed out: the baker writes atomic
       # checkpoints, so whatever it managed to refresh still gets published.
       - name: Commit and push
@@ -35,7 +53,7 @@ jobs:
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add regime-board.html index.html data/prices.json
+          for f in regime-board.html index.html data/prices.json data/price-checks.json data/fundamentals.json; do [ -f "$f" ] && git add "$f"; done
           if git diff --cached --quiet; then
             echo "nothing to commit"; exit 0
           fi

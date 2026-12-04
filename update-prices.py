@@ -495,6 +495,38 @@ def load_data(path: str) -> dict:
         return {"updated": None, "prices": {}, "pe": {}, "ohlc": {}, "weekly": {}}
 
 
+def fetch_fear_greed():
+    """Official Fear & Greed indices as a daily snapshot (added 2026-12-04).
+    Crypto: alternative.me (public JSON API). Equity: CNN dataviz endpoint (needs a browser UA).
+    The board refreshes these live when it can; this snapshot is what it shows when it can't.
+    Returns {"crypto": {...}|None, "equity": {...}|None}; never raises."""
+    out = {"crypto": None, "equity": None}
+    ua = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+          "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
+    try:
+        req = urllib.request.Request("https://api.alternative.me/fng/?limit=1&format=json", headers={"User-Agent": ua})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            j = json.loads(r.read().decode("utf-8"))
+        row = j["data"][0]
+        out["crypto"] = {"value": int(row["value"]), "label": row.get("value_classification"),
+                         "asof": datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).strftime("%Y-%m-%d"),
+                         "source": "alternative.me"}
+    except Exception as e:
+        print(f"  Crypto F&G snapshot failed: {e}")
+    try:
+        req = urllib.request.Request("https://production.dataviz.cnn.io/index/fearandgreed/graphdata",
+                                     headers={"User-Agent": ua, "Referer": "https://www.cnn.com/", "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            j = json.loads(r.read().decode("utf-8"))
+        fgj = j.get("fear_and_greed") or {}
+        if fgj.get("score") is not None:
+            out["equity"] = {"value": int(round(float(fgj["score"]))), "label": fgj.get("rating"),
+                             "asof": str(fgj.get("timestamp", ""))[:10], "source": "CNN"}
+    except Exception as e:
+        print(f"  Equity F&G snapshot failed: {e}")
+    return out
+
+
 def save_data(path: str, data: dict):
     """Atomically write data/prices.json (write tmp file, then replace)."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -665,6 +697,12 @@ def main():
         sys.exit(1)
 
     d["pe"].update(pe_out)   # merge: failed P/E fetches keep the previous value
+    fgnow = fetch_fear_greed()            # merge: a failed index keeps yesterday's snapshot
+    prev_fg = d.get("fg") or {}
+    d["fg"] = {"crypto": fgnow["crypto"] or prev_fg.get("crypto"),
+               "equity": fgnow["equity"] or prev_fg.get("equity"),
+               "fetched": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if (fgnow["crypto"] or fgnow["equity"]) else prev_fg.get("fetched")}
+    print(f"  Fear & Greed snapshot: crypto {(d['fg']['crypto'] or {}).get('value')}  equity {(d['fg']['equity'] or {}).get('value')}")
     d["bake"] = {                      # status block so the board can show partial bakes honestly
         "ok": ok_count, "failed": err_count,
         "elapsed_min": round((time.time() - _BAKE_T0) / 60, 1),

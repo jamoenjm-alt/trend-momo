@@ -1992,15 +1992,33 @@ function buyScore(sigs) {
 // 40% cheapness (P/E) + 30% balance-sheet quality + 30% fear (10 − Trend Score).
 // Needs both a P/E and a balance-sheet score → equities only; N/A elsewhere (honest:
 // "value" has no meaning for crypto/commodities/forex).
+// ── Source-ranked fundamentals (2026-12-04) ──────────────────────────────────
+// 1) SEC EDGAR filings (data/fundamentals.json, update-fundamentals.py) → 2) scraped stockanalysis P/E →
+// 3) hand-curated estimate. Every cell says which one it is showing.
+const fundOf = (t) => (typeof window !== 'undefined' && window.FUNDAMENTALS && window.FUNDAMENTALS.tickers) ? window.FUNDAMENTALS.tickers[t] : null;
+function peInfo(ticker) {
+  const f = fundOf(ticker);
+  if (f && f.eps_ttm != null) return { pe: f.pe, src: 'sec', f };              // pe null ⇒ EPS ≤ 0 (n/m)
+  const live = (typeof window !== 'undefined' && window.LIVE_PE) ? window.LIVE_PE[ticker] : undefined;
+  if (live != null && !isNaN(live)) return { pe: Number(live), src: 'scraped' };
+  const meta = PE_RATIOS[ticker];
+  if (meta && meta.pe != null) return { pe: meta.pe, src: 'estimate' };
+  return { pe: null, src: null };
+}
+function qualityInfo(ticker) {
+  const f = fundOf(ticker);
+  if (f && f.score != null) return { score: f.score, src: 'sec', f };
+  const bs = BALANCE_SHEET[ticker];
+  if (bs && bs.score != null) return { score: bs.score, src: 'estimate', tip: bs.tip };
+  return { score: null, src: null, tip: bs ? bs.tip : '' };
+}
+const fmtB = (v) => v == null ? '—' : (v < 0 ? '−' : '') + '$' + (Math.abs(v) >= 1e9 ? (Math.abs(v) / 1e9).toFixed(1) + 'B' : (Math.abs(v) / 1e6).toFixed(0) + 'M');
 function valueScore(ticker, sigs) {
   const ts = buyScore(sigs);
   if (ts == null) return null;
-  const live = (typeof window !== 'undefined' && window.LIVE_PE) ? window.LIVE_PE[ticker] : undefined;
-  const meta = PE_RATIOS[ticker];
-  const pe = (live != null && !isNaN(live)) ? Number(live) : (meta && meta.pe != null ? meta.pe : null);
+  const pe = peInfo(ticker).pe;
   if (pe == null || pe <= 0) return null;
-  const bsMeta = BALANCE_SHEET[ticker];
-  const quality = (bsMeta && bsMeta.score != null) ? bsMeta.score : null;
+  const quality = qualityInfo(ticker).score;
   if (quality == null) return null;
   const cheap = pe < 10 ? 10 : pe < 15 ? 8.5 : pe < 20 ? 7 : pe < 25 ? 5.5 : pe < 30 ? 4 : pe < 36 ? 3 : pe < 50 ? 1.5 : 0;
   const fear = 10 - ts;
@@ -2049,8 +2067,8 @@ function tickerGreed(ticker, sigs, newsData) {
   let g = bs != null ? bs * 10 : 50;           // neutral 50 when no trend data
   const nv = newsData ? newsData[ticker] : null;
   if (nv === 'Bullish') g += 8; else if (nv === 'Bearish') g -= 8;
-  const pe = PE_RATIOS[ticker];
-  if (pe && pe.pe != null) { if (pe.pe >= 36) g += 6; else if (pe.pe < 20) g -= 5; }
+  const pe = peInfo(ticker).pe;
+  if (pe != null && pe > 0) { if (pe >= 36) g += 6; else if (pe < 20) g -= 5; }
   return Math.max(0, Math.min(100, g));
 }
 function fearGreedScore(ticker, sigs, newsData, marketFG) {
@@ -2716,15 +2734,20 @@ function MarketOutlook({ data, newsData, fg, onPick }) {
   return h('div', { className: 'outlook' },
     h('div', { className: 'outlook-head' },
       h('h2', null, 'Market Outlook'),
-      h('p', null, 'Overall confidence by asset class, 0 = Extreme Fear to 100 = Extreme Greed. Crypto uses the live Crypto Fear & Greed index; equities blend the CNN-style market index with the board’s own signals. Click any dial to jump to that class’s signals.'),
+      h('p', null, 'Overall confidence by asset class, 0 = Extreme Fear to 100 = Extreme Greed. The Crypto dial IS the official Crypto Fear & Greed index (alternative.me) when it loads; equity dials blend the CNN Fear & Greed index 50/50 with the board’s own trend signals, and the other dials are the board’s own signals only — so they won’t match any website. Click any dial to jump to that class’s signals.'),
     ),
     h('div', { className: 'dial-grid' },
       SECTIONS.map(sec => h(SemiDial, { key: sec.cls, value: classConfidence(sec.cls, data, newsData, fg), label: sec.label, onClick: () => onPick(sec.cls) }))
     ),
     h('div', { className: 'outlook-foot' },
-      'Live indices — Crypto F&G: ', (fg.crypto != null ? String(fg.crypto) : '—'),
-      '  ·  Equity F&G: ', (fg.equity != null ? String(fg.equity) : '—'),
-      (fg.loading ? '  (updating…)' : '')),
+      'Official indices — Crypto F&G (alternative.me): ',
+      h('strong', { style: { color: fg.crypto != null ? fgBand(fg.crypto).col : undefined } }, fg.crypto != null ? fg.crypto + ' ' + fgBand(fg.crypto).label : 'unavailable'),
+      fg.crypto != null && fg.cryptoSrc === 'snapshot' ? ' (daily snapshot' + (fg.snapAt ? ' ' + String(fg.snapAt).slice(0, 10) : '') + ')' : '',
+      '  ·  Equity F&G (CNN): ',
+      h('strong', { style: { color: fg.equity != null ? fgBand(fg.equity).col : undefined } }, fg.equity != null ? fg.equity + ' ' + fgBand(fg.equity).label : 'unavailable'),
+      fg.equity != null && fg.equitySrc === 'snapshot' ? ' (daily snapshot' + (fg.snapAt ? ' ' + String(fg.snapAt).slice(0, 10) : '') + ')' : '',
+      (fg.loading ? '  (refreshing…)' : ''),
+      fg.crypto == null && !fg.loading ? h('div', { style: { color: '#b45309', marginTop: 4 } }, '⚠ The official crypto index could not be loaded, so the Crypto dial is showing the board’s own trend estimate instead.') : null),
   );
 }
 
@@ -2776,23 +2799,39 @@ function StabilityDot({ stability, hasData }) {
 }
 
 function BalanceSheetCell({ ticker }) {
-  const bs = BALANCE_SHEET[ticker];
-  if (!bs || bs.score === null) return h('td', { className: 'td-signal' }, h('div', { className: 'signal-inner' }, h('span', { className: 'badge badge-NO_DATA', title: bs ? bs.tip : '' }, 'N/A')));
-  const cls   = bs.score >= 8 ? 'bs-strong' : bs.score >= 6 ? 'bs-moderate' : 'bs-weak';
-  const label = bs.score >= 8 ? 'Strong'    : bs.score >= 6 ? 'Moderate'    : 'Weak';
-  return h('td', { className: 'td-signal' }, h('div', { className: 'signal-inner' }, h('span', { className: `badge bs-badge ${cls}`, title: bs.tip }, label + ' ' + bs.score + '/10')));
+  const q = qualityInfo(ticker);
+  if (q.score == null) return h('td', { className: 'td-signal' }, h('div', { className: 'signal-inner' }, h('span', { className: 'badge badge-NO_DATA', title: q.tip || 'No balance-sheet data' }, 'N/A')));
+  const cls   = q.score >= 8 ? 'bs-strong' : q.score >= 6 ? 'bs-moderate' : 'bs-weak';
+  const label = q.score >= 8 ? 'Strong'    : q.score >= 6 ? 'Moderate'    : 'Weak';
+  let tip;
+  if (q.src === 'sec') {
+    const f = q.f, pct = (v) => v == null ? '—' : (v * 100).toFixed(0) + '%';
+    tip = 'From SEC filings (balance sheet ' + f.balance_date + '): net cash ' + fmtB(f.net_cash) + ' · debt/equity ' + (f.de != null ? f.de : '—') +
+      ' · free-cash-flow margin ' + pct(f.fcf_margin) + ' · net margin ' + pct(f.net_margin) + (f.int_cover != null ? ' · interest cover ' + f.int_cover + '×' : '') +
+      '. Score = rules on those numbers: ' + ((f.score_why || []).join(', ') || 'no adjustments from the base of 5') + '.';
+  } else {
+    tip = '⚠ Hand-written estimate, NOT from filings (company not covered by the SEC filings feed — foreign/IFRS filer, bank, ETF — or not fetched yet): ' + (q.tip || '');
+  }
+  return h('td', { className: 'td-signal' }, h('div', { className: 'signal-inner' },
+    h('span', { className: `badge bs-badge ${cls}`, title: tip }, label + ' ' + q.score + '/10', q.src === 'estimate' ? h('span', { style: { opacity: .7, fontSize: '0.85em' } }, ' est.') : null)));
 }
 
 function PECell({ ticker }) {
   const meta = PE_RATIOS[ticker];
-  const live = (typeof window !== 'undefined' && window.LIVE_PE) ? window.LIVE_PE[ticker] : undefined;
-  const peVal = (live != null && !isNaN(live)) ? Number(live) : (meta && meta.pe != null ? meta.pe : null);
+  const pi = peInfo(ticker);
+  if (pi.src === 'sec' && pi.pe == null) return h('td', { className: 'td-signal' }, h('div', { className: 'signal-inner' },
+    h('span', { className: 'badge bs-badge bs-weak', title: 'Trailing-12-month diluted EPS is ' + pi.f.eps_ttm + ' (SEC filings, period end ' + pi.f.period_end + ') — no meaningful P/E for a loss-making company.' }, 'n/m (loss)')));
+  const peVal = pi.pe;
   if (peVal == null) return h('td', { className: 'td-signal' }, h('div', { className: 'signal-inner' }, h('span', { className: 'badge badge-NO_DATA', title: meta ? meta.tip : 'No P/E data' }, 'N/A')));
   const v = Math.round(peVal * 10) / 10;
   const cls   = v < 20 ? 'bs-strong' : v < 36 ? 'bs-moderate' : 'bs-weak';
   const label = v < 20 ? 'Cheap'     : v < 36 ? 'Fair'        : 'Rich';
-  const tip = (live != null ? 'Live trailing P/E. ' : '') + (meta ? meta.tip : '');
-  return h('td', { className: 'td-signal' }, h('div', { className: 'signal-inner' }, h('span', { className: `badge bs-badge ${cls}`, title: tip }, label + ' ' + v + 'x')));
+  const tip = pi.src === 'sec'
+    ? 'Price ÷ trailing-12-month diluted EPS of $' + pi.f.eps_ttm + ' from SEC filings (period end ' + pi.f.period_end + ').'
+    : pi.src === 'scraped' ? 'Trailing P/E scraped from stockanalysis.com (not from filings). ' + (meta ? meta.tip : '')
+    : '⚠ Hand-written estimate, not from filings. ' + (meta ? meta.tip : '');
+  return h('td', { className: 'td-signal' }, h('div', { className: 'signal-inner' }, h('span', { className: `badge bs-badge ${cls}`, title: tip }, label + ' ' + v + 'x',
+    pi.src === 'estimate' ? h('span', { style: { opacity: .7, fontSize: '0.85em' } }, ' est.') : null)));
 }
 
 const NEWS_BADGE = { 'Bullish': { cls: 'badge-STRONG_BULL', label: 'Bullish' }, 'Bearish': { cls: 'badge-STRONG_BEAR', label: 'Bearish' }, 'Neutral': { cls: 'badge-SIDEWAYS', label: 'Neutral' }, 'No News': { cls: 'badge-NO_DATA', label: 'No News' } };
@@ -2966,7 +3005,13 @@ function App() {
   const [view, setView] = useState('signals');
   const [snavFilter, setSnavFilter] = useState('Watch');
   const [expandedKey, setExpandedKey] = useState(null);
-  const [fg, setFg] = useState({ crypto: null, equity: null, loading: true });
+  // Official indices: start from the daily snapshot baked into prices.json, then refresh live.
+  const [fg, setFg] = useState(() => {
+    const s = window.STATIC_FG || {};
+    return { crypto: s.crypto ? s.crypto.value : null, equity: s.equity ? s.equity.value : null,
+             cryptoSrc: s.crypto ? 'snapshot' : null, equitySrc: s.equity ? 'snapshot' : null,
+             snapAt: s.fetched || null, loading: true };
+  });
   const loadedRef = useRef(false);
 
   const loadAll = useCallback(async (k) => {
@@ -3206,19 +3251,26 @@ function App() {
     }
   }, []);
 
-  // Fear & Greed indices (crypto: alternative.me, equity: CNN) via CORS proxy.
+  // Fear & Greed indices (crypto: alternative.me, equity: CNN).
+  // Fixed 2026-12-04: alternative.me allows direct browser requests, but this used to go only through
+  // public CORS proxies — when they were down the crypto dial silently fell back to the board's own
+  // trend estimate (13 vs the official 6). Now: direct first, proxy second, and a failed live fetch
+  // keeps the daily snapshot instead of wiping it.
   const loadFG = useCallback(async () => {
     setFg(f => ({ ...f, loading: true }));
-    const out = { crypto: null, equity: null, loading: false };
+    let crypto = null, equity = null;
+    const readCrypto = async (r) => { if (r && r.ok) { const j = await r.json(); const v = parseInt(j && j.data && j.data[0] && j.data[0].value, 10); if (!isNaN(v)) return v; } return null; };
+    try { crypto = await readCrypto(await fetchT('https://api.alternative.me/fng/?limit=1&format=json', 6000)); } catch (e) { /* try proxy */ }
+    if (crypto == null) { try { crypto = await readCrypto(await fetchViaProxy('https://api.alternative.me/fng/?limit=1&format=json', 8000)); } catch (e) { console.warn('Crypto F&G:', e.message); } }
     try {
-      const r = await fetchViaProxy('https://api.alternative.me/fng/?limit=1&format=json', 9000);
-      if (r && r.ok) { const j = await r.json(); const v = parseInt(j && j.data && j.data[0] && j.data[0].value, 10); if (!isNaN(v)) out.crypto = v; }
-    } catch (e) { console.warn('Crypto F&G:', e.message); }
-    try {
-      const r = await fetchViaProxy('https://production.dataviz.cnn.io/index/fearandgreed/graphdata', 11000);
-      if (r && r.ok) { const j = await r.json(); const v = j && j.fear_and_greed && j.fear_and_greed.score; if (v != null && !isNaN(v)) out.equity = Math.round(v); }
+      const r = await fetchViaProxy('https://production.dataviz.cnn.io/index/fearandgreed/graphdata', 9000);
+      if (r && r.ok) { const j = await r.json(); const v = j && j.fear_and_greed && j.fear_and_greed.score; if (v != null && !isNaN(v)) equity = Math.round(v); }
     } catch (e) { console.warn('Equity F&G:', e.message); }
-    setFg(out);
+    setFg(f => ({
+      ...f, loading: false,
+      crypto: crypto != null ? crypto : f.crypto, cryptoSrc: crypto != null ? 'live' : f.cryptoSrc,
+      equity: equity != null ? equity : f.equity, equitySrc: equity != null ? 'live' : f.equitySrc,
+    }));
   }, []);
 
   useEffect(() => { if (!loadedRef.current) { loadedRef.current=true; loadAll(keys); loadFG(); } }, []);
@@ -3314,7 +3366,7 @@ function App() {
             h('th', { title: 'Recent headline sentiment via Finnhub (Alpha Vantage/Yahoo as fallbacks). Best-effort: free APIs are rate-limited, so this column can be empty or stale. News lags price — gut-check only.' }, h('div', null, 'News'),        h('div', { style: sub }, 'sentiment')),
             h('th', { title: 'Trend strength 0–10: long-term trend counts most, plus a stability bonus. 10 = strong established uptrend, 0 = deep downtrend. It DESCRIBES the trend — it does not rank buy-attractiveness. In our 2010–2026 backtest the highest scores earned the LOWEST forward returns (extended names mean-revert). Strong score = trend confirmation if you already hold it; weak score = where contrarians go hunting.' }, h('div', null, 'Trend Score'),   h('div', { style: sub }, 'out of 10')),
             h('th', { title: 'Quality at a discount: cheapness (P/E, 55%) and fear (10 − Trend Score, 45%), multiplied by balance-sheet quality — so junk can’t score high no matter how cheap. High = a solid business that is cheap and out of favour, the contrarian hunting ground. UNTESTED formula, descriptive only; cheap can stay cheap. Equities only — N/A for crypto, commodities, forex.' }, h('div', null, 'Value Score'), h('div', { style: sub }, 'quality at a discount')),
-            h('th', { title: '0 = extreme fear, 100 = extreme greed. Derived from this board’s own trend score, nudged by news and P/E. Backtest: buying max fear out-earned buying max greed 3-to-1 — but neither beat simply holding SPY. Read it as a contrarian thermometer.' }, h('div', null, 'Fear / Greed'), h('div', { style: sub }, '0–100')),
+            h('th', { title: '0 = extreme fear, 100 = extreme greed. Per-asset score, NOT the website index: 55% this asset’s own trend score (nudged by news and P/E) + 45% the official market index (crypto: alternative.me; stocks: CNN). Backtest: buying max fear out-earned buying max greed 3-to-1 — but neither beat simply holding SPY. Read it as a contrarian thermometer.' }, h('div', null, 'Fear / Greed'), h('div', { style: sub }, '0–100')),
             h('th', { title: 'Today’s volume vs its own 20-day average. 1.5×+ = real participation behind the move; 0.7× or less = quiet drift. Volume confirms — it does not predict.' }, h('div', null, 'Rel Vol'), h('div', { style: sub }, 'vs 20-day avg')),
           )),
           h('tbody', null,
@@ -3332,7 +3384,12 @@ function App() {
                   const isOpen = expandedKey === _key;
                   return h(Fragment, { key: _key },
                     h('tr', { onClick: () => setExpandedKey(isOpen ? null : _key), title: 'Click for divergence detail' },
-                    h('td', { className:'td-ticker' }, h('div', { className:'ticker-sym' }, asset.ticker)),
+                    h('td', { className:'td-ticker' }, h('div', { className:'ticker-sym' }, asset.ticker, (function () {
+                      const pc = window.PRICE_CHECKS && window.PRICE_CHECKS.items ? window.PRICE_CHECKS.items[asset.ticker] : null;
+                      if (!pc || pc.ok) return null;
+                      return h('span', { style: { color: '#b45309', marginLeft: 4, cursor: 'help' },
+                        title: 'Price check failed ' + pc.checked + ': board ' + pc.ours + ' vs ' + pc.src + ' ' + pc.ref + ' (' + (pc.diff_pct > 0 ? '+' : '') + pc.diff_pct + '%). Treat this row\'s signals with caution until the sources agree.' }, '⚠');
+                    })())),
                     h('td', { className:'td-desc' }, asset.name),
                     colScores.map((score,i) => loading ? h('td',{key:i,className:'td-signal'},h('span',{className:'spinner'})) : h(SignalCell,{key:i,hasData:!!sigs,score,stability,onEnter:e=>handleEnter(e,asset,sigs,['canary','st','lt','all'][i]),onLeave:handleLeave})),
                     h(BalanceSheetCell, { ticker: asset.ticker }),
@@ -3358,14 +3415,27 @@ function App() {
         h('br'),
         'Dots: dark green = Very Stable (30+ days) · light green = Stable (10–30 days) · yellow = Unstable (changed within 10 days) · red = Very Unstable (multiple flips in 30 days). Hover for detail.',
         h('br'),
-        'Data: STATIC_PRICES (update-prices.py) · CoinCap (crypto) · Yahoo Finance · Stooq. Balance sheet + P/E: Claude analysis. News: Finnhub, with Alpha Vantage/Yahoo fallbacks.',
+        'Data: prices baked daily from Yahoo Finance (stocks, ETFs, forex) and CoinGecko (crypto), cross-checked against Twelve Data and Kraken (⚠ next to a ticker = the sources disagree). ',
+        'P/E and balance-sheet quality: SEC EDGAR filings where available; otherwise scraped (stockanalysis.com) or a hand-written estimate marked “est.”. ',
+        'Fear & Greed: alternative.me (crypto) and CNN (stocks). News: Finnhub, with Alpha Vantage/Yahoo fallbacks — headline keyword scoring, low reliability.',
       )),
     ),
     tooltip && h(TrendLadder, { asset:tooltip.asset, sigs:tooltip.sigs, x:tooltip.x, y:tooltip.y, group:tooltip.group }),
   );
 }
 
+async function loadSideData(file, ms) {
+  try {
+    const c = new AbortController(); const t = setTimeout(() => c.abort(), ms);
+    const r = await fetch(file, { cache: 'no-store', signal: c.signal }).finally(() => clearTimeout(t));
+    return r.ok ? await r.json() : null;
+  } catch (e) { return null; }
+}
 async function loadStaticData() {
+  // Official-filings fundamentals + independent price cross-check (added 2026-12-04). Fetched in parallel
+  // with prices.json; each has its own short timeout so boot can never hang on them.
+  const side = Promise.all([loadSideData('data/fundamentals.json', 6000), loadSideData('data/price-checks.json', 6000)])
+    .then(([f, c]) => { if (f && f.tickers) window.FUNDAMENTALS = f; if (c && c.items) window.PRICE_CHECKS = c; });
   try {
     const _c = new AbortController(); const _t = setTimeout(function(){ _c.abort(); }, 8000);
     const res = await fetch('data/prices.json', { cache: 'no-store', signal: _c.signal }).finally(function(){ clearTimeout(_t); });
@@ -3376,6 +3446,8 @@ async function loadStaticData() {
     if (d.ohlc && Object.keys(d.ohlc).length) window.STATIC_OHLC = d.ohlc;
     if (d.weekly && Object.keys(d.weekly).length) window.STATIC_WEEKLY = d.weekly;
     window.STATIC_UPDATED = d.updated || null;
+    if (d.fg) window.STATIC_FG = d.fg;
+    await side;     // daily snapshot of the official F&G indices (update-prices.py)
   } catch (e) {
     console.warn('data/prices.json unavailable (' + e.message + ') — live API fallbacks only. If you opened the file directly from disk, run serve.bat instead.');
   }
